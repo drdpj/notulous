@@ -112,7 +112,15 @@ Use `create_machine` with `model: "Master"` and `boot_disc` with the disc.
   Nana income is 1 per `NANA_DIV` settled people, added up per building.
 - **Powers.** `cast` dispatches through `pjump`. Costs are in
   `pcost_lo`/`pcost_hi`, and icons come from `POWER_ICONS` in
-  `mkgfx.py`. Timed effects run down in `tick_effects`.
+  `mkgfx.py`. Timed effects run down in `tick_effects`. Powers are kept
+  in order of cost: keep `pjump`, the cost tables, `psnd2`, the power
+  sounds in `sfxtab`, `POWER_ICONS`, `POWER_NAMES` in `gen_readme.py`
+  and the README table in the same order.
+- **Walkers.** `wstate` is 0 (free), 1 (walker) or 2 (gorilla).
+  `decide` runs at each cell centre: `skirmish` fights an enemy walker
+  next door; with the side's tree up, `march` keeps walkers heading to
+  it until they are within `RALLY` cells. Gorillas use `gorilla_decide`
+  and don't count towards the population.
 - **Minimap.** `mini_update` works out two lines of `MINIBUF` per
   simulation step. Once the whole picture is fresh, or after a scroll or
   a view clear, `mneed` marks each buffer, and `mini_blit` copies the

@@ -50,8 +50,8 @@ RGB = {0: (0, 0, 0), 1: (255, 0, 0), 2: (0, 255, 0), 3: (255, 255, 0),
        7: (255, 255, 255), 8: (0, 0, 0)}
 SX, SY = 8, 4        # a MODE 2 pixel is twice as wide as it is tall
 
-POWER_NAMES = ["quake", "skins", "termites", "monsoon", "volcano",
-               "harvest", "eclipse"]
+POWER_NAMES = ["quake", "skins", "termites", "monsoon", "gorilla",
+               "volcano", "harvest", "eclipse"]
 
 
 def icon_art():
@@ -62,6 +62,7 @@ def icon_art():
     art["pop_player"] = mkgfx.team(mkgfx.POP_ICON, "B")
     art["pop_rival"] = mkgfx.team(mkgfx.POP_ICON, "R")
     art["peels"] = mkgfx.PEELS
+    art["gorilla_player"] = mkgfx.team(mkgfx.GORILLA, "B")
     return art
 
 

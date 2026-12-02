@@ -59,6 +59,9 @@ KEY_DELAY = 25              \ key auto-repeat: first repeat after (cs)
 KEY_RATE = 5                \ then one repeat per this many cs
 GROW_MASK = 7               \ a building grows on 1 tick in GROW_MASK+1
 SPLIT_MIN = 8               \ only settlements with room for this many send people out
+GORILLA_STR = 40            \ a new gorilla's strength; it loses 1 a round
+NPOW     = 8                \ powers
+RALLY    = 2                \ with a tree up, walkers settle this near it
 NANA_DIV = 32               \ a side earns 1 nana per this many settled
 MINI_COL = 64               \ minimap: byte column and line of its top left
 MINI_LINE = 12
@@ -160,7 +163,7 @@ ASSERT zp_end <= &90
 
 \ ---- tables in main RAM -------------------------------------------
 ORG &0400
-.wstate     SKIP MAXW       \ 0 free, 1 walking
+.wstate     SKIP MAXW       \ 0 free, 1 walking, 2 gorilla
 .wx         SKIP MAXW       \ position in quarter cells
 .wy         SKIP MAXW
 .wtx        SKIP MAXW       \ target
@@ -195,6 +198,7 @@ ORG &0400
 .ovx        SKIP 1          \ view position the minimap last showed
 .ovy        SKIP 1
 .sblk       SKIP 14         \ SOUND / ENVELOPE parameter block
+.march      SKIP 1          \ decide: walking to our tree, not settling yet
 ASSERT P% <= &0800
 
 ORG &0E00
@@ -548,7 +552,7 @@ ENDMACRO
     cmp #'Z' : beq lower
     cmp #'B' : beq tree
     cmp #'S' : beq snd
-    txa : sec : sbc #'1' : cmp #7 : bcs kq      \ keys 1-7 cast powers
+    txa : sec : sbc #'1' : cmp #NPOW : bcs kq   \ keys 1-8 cast powers
     jsr player_cast
     bra kq
 .tree
@@ -597,7 +601,10 @@ ENDMACRO
 .y1 sta py
     lda treeon : beq new
     lda px : cmp treex : bne new
-    lda py : cmp treey : beq done        \ already here
+    lda py : cmp treey : bne new
+    stz treeon                           \ B on our tree pulls it up
+    lda #1 : sta force
+    lda #SFX_LOWER : jmp sfx
 .new
     ldy #0 : lda #TREE_COST : jsr pay : bcs done
     lda px : sta treex : lda py : sta treey
@@ -644,10 +651,29 @@ ENDMACRO
     jmp (pjump,x)
 .no rts
 }
-.psnd2  EQUB &FF, &FF, &FF, &FF, SFX_VOLC2, &FF, SFX_ECL2   \ second voice
-.pjump  EQUW p_quake, p_skins, p_termites, p_monsoon, p_volcano, p_harvest, p_eclipse
-.pcost_lo EQUB LO(50), LO(80), LO(150), LO(250), LO(400), LO(600), LO(1000)
-.pcost_hi EQUB HI(50), HI(80), HI(150), HI(250), HI(400), HI(600), HI(1000)
+\ powers in order of cost: the keys, the bar, POWER_ICONS and the power
+\ sounds in sfxtab all follow this order
+ECLIPSE = 7                             \ its icon also marks an eclipse
+.psnd2  EQUB &FF, &FF, &FF, &FF, SFX_GOR2, SFX_VOLC2, &FF, SFX_ECL2   \ second voice
+.pjump  EQUW p_quake, p_skins, p_termites, p_monsoon, p_gorilla, p_volcano, p_harvest, p_eclipse
+.pcost_lo EQUB LO(50), LO(80), LO(150), LO(250), LO(300), LO(400), LO(600), LO(1000)
+.pcost_hi EQUB HI(50), HI(80), HI(150), HI(250), HI(300), HI(400), HI(600), HI(1000)
+
+\ Gorilla: a gorilla appears at the centre (on land) and hunts the foe.
+\ If there is no room for it, the Nana is given back.
+.p_gorilla
+{
+    lda ox : sta px : lda oy : sta py
+    jsr cell_flat : cmp #0 : beq refund
+    lda #GORILLA_STR : jsr spawn_walker : bcs refund
+    lda #2 : sta wstate,x
+    rts
+.refund
+    ldy own : ldx pw
+    lda nana_lo,y : clc : adc pcost_lo,x : sta nana_lo,y
+    lda nana_hi,y : adc pcost_hi,x : sta nana_hi,y
+    rts
+}
 
 \ player_cast: power A at the cursor
 .player_cast
@@ -824,7 +850,12 @@ ENDMACRO
 {
     lda wx,x : cmp wtx,x : bne move
     lda wy,x : cmp wty,x : bne move
+    lda wstate,x : cmp #2 : beq ape
     jsr decide
+    bra decided
+.ape
+    jsr gorilla_decide
+.decided
     ldx w
     lda wstate,x : bne meet
     rts
@@ -855,23 +886,14 @@ ENDMACRO
     lda wx,y : lsr a : lsr a : cmp px : bne claim
     lda wy,y : lsr a : lsr a : cmp py : bne claim
     lda wown,y : cmp wown,x : beq friend
-    \ battle: the stronger survives, weakened by the loser
-    lda #SFX_FIGHT : jsr sfx
-    lda wstr,x : cmp wstr,y : beq both : bcc lose
-    sec : sbc wstr,y : sta wstr,x
-    lda #0 : sta wstate,y
+    jsr battle : bcc claim
+    rts
 .claim
     txa : inc a : sta (optr)
     rts
-.lose
-    lda wstr,y : sec : sbc wstr,x : sta wstr,y
-    stz wstate,x
-    rts
-.both
-    stz wstate,x
-    lda #0 : sta wstate,y
-    rts
 .friend                             \ friends meeting at their tree join up
+    lda wstate,x : cmp #2 : beq claim   \ (not gorillas)
+    lda wstate,y : cmp #2 : beq claim
     phy
     lda wown,x : tay
     lda treeon,y : beq nomerge
@@ -915,8 +937,22 @@ ENDMACRO
     ldy own : lda eclt,y : beq awake
     jmp wander                      \ eclipsed: just wander
 .awake
+    jsr skirmish : bcc calm
+    rts
+.calm
+    \ with our tree up, walkers rally to it: they settle only near it
+    stz march
+    ldy own : lda treeon,y : beq home
+    lda treex,y : sec : sbc ox : bcs t1 : eor #&FF : inc a
+.t1 cmp #RALLY+1 : bcs far
+    lda treey,y : sec : sbc oy : bcs t2 : eor #&FF : inc a
+.t2 cmp #RALLY+1 : bcc home
+.far inc march
+.home
+    lda ox : sta px : lda oy : sta py : jsr map_addr   \ skirmish moved cptr
     lda fl
     cmp #&FF : beq look
+    lda march : bne mlook
     lda (cptr) : bne occupied
     lda nb : cmp #MAXB : bcs look
     \ settle
@@ -929,6 +965,9 @@ ENDMACRO
     lda #SFX_SETTLE : jsr sfx
 .quiet
     rts
+.mlook
+    lda (cptr)                      \ marching: still attack what we pass
+    bpl look
 .occupied
     sta tmp2
     and #&40 : beq o0 : lda #1
@@ -945,6 +984,7 @@ ENDMACRO
 .e3 cmp own : beq e2
     jmp go
 .e2 dex : bpl e1
+    lda march : bne totree
     \ flat empty land next door?
     jsr random : and #7 : sta dir
     lda #8 : sta tries
@@ -959,6 +999,7 @@ ENDMACRO
     lda dir : inc a : and #7 : sta dir
     dec tries : bne try
     \ homeless: head for our banana tree, if we have one
+.totree
     ldy own : lda treeon,y : beq wander
     lda treex,y : sec : sbc ox : jsr sign3 : sta tmp2
     lda treey,y : sec : sbc oy : jsr sign3
@@ -991,6 +1032,136 @@ ENDMACRO
     lda px : asl a : asl a : ora #2 : sta wtx,x
     lda py : asl a : asl a : ora #2 : sta wty,x
     rts
+}
+
+\ battle: walkers X and Y (enemies) fight. The stronger survives,
+\ weakened by the loser. Carry set if X died. Keeps X.
+.battle
+{
+    lda #SFX_FIGHT : jsr sfx
+    lda wstr,x : cmp wstr,y : beq both : bcc lose
+    sec : sbc wstr,y : sta wstr,x
+    lda #0 : sta wstate,y
+    clc : rts
+.lose
+    lda wstr,y : sec : sbc wstr,x : sta wstr,y
+    stz wstate,x
+    sec : rts
+.both
+    stz wstate,x
+    lda #0 : sta wstate,y
+    sec : rts
+}
+
+\ skirmish: walker w at cell (ox,oy), side own: fight an enemy walker in
+\ a cell next door, if there is one. Carry set if there was a fight.
+\ Leaves X = w; changes px, py and the map pointers.
+.skirmish
+{
+    ldx #7
+.d  lda ox : clc : adc dxtab,x : cmp #MAPW-1 : bcs nx : sta px
+    lda oy : clc : adc dytab,x : cmp #MAPW-1 : bcs nx : sta py
+    jsr map_addr
+    lda (optr) : beq nx
+    dec a : tay
+    cpy #MAXW : bcs nx
+    lda wstate,y : beq nx
+    lda wown,y : cmp own : beq nx
+    lda wx,y : lsr a : lsr a : cmp px : bne nx
+    lda wy,y : lsr a : lsr a : cmp py : bne nx
+    ldx w : jsr battle
+    sec : rts
+.nx dex : bpl d
+    ldx w
+    clc : rts
+}
+
+\ gorilla_decide: gorilla w at a cell centre. Fight enemy walkers next
+\ door, smash an enemy building here or next door, or head for the
+\ nearest one (or the enemy's banana tree).
+.gorilla_decide
+{
+    lda wown,x : sta own : eor #1 : sta foe
+    lda wx,x : lsr a : lsr a : sta px : sta ox
+    lda wy,x : lsr a : lsr a : sta py : sta oy
+    jsr cell_flat : cmp #0 : bne dry
+    stz wstate,x                    \ gorillas can't swim
+    rts
+.dry
+    jsr skirmish : bcc calm
+    rts
+.calm
+    \ an enemy building here or next door: smash it
+    ldx #8
+.s  lda ox : cpx #8 : beq s1 : clc : adc dxtab,x
+.s1 cmp #MAPW-1 : bcs sn : sta px
+    lda oy : cpx #8 : beq s2 : clc : adc dytab,x
+.s2 cmp #MAPW-1 : bcs sn : sta py
+    jsr map_addr
+    lda (cptr) : bpl sn
+    and #&40 : beq s3 : lda #1
+.s3 cmp foe : bne sn
+    \ the people inside fight back: it costs the gorilla one strength each
+    lda #SFX_SMASH : jsr sfx
+    lda #1 : sta force
+    lda (cptr) : and #15 : sta bpop
+    ldx w
+    lda wstr,x : cmp bpop : beq spent : bcc spent
+    sbc bpop : sta wstr,x
+    lda #0 : sta (cptr)
+    jmp remove_building
+.spent                                  \ too many: the gorilla is beaten
+    lda bpop : sec : sbc wstr,x : sta tmp
+    lda (cptr) : and #&F0 : ora tmp : sta (cptr)
+    stz wstate,x
+    rts
+.sn dex : bpl s
+    \ hunt: the nearest enemy building
+    lda #&FF : sta tmp3             \ best distance so far
+    stz bi
+.h  ldy bi : cpy nb : bcs hunted
+    lda bx,y : sta px : lda by,y : sta py
+    jsr map_addr
+    lda (cptr) : and #&40 : beq h0 : lda #1
+.h0 cmp foe : bne hn
+    lda px : sec : sbc ox : bcs h1 : eor #&FF : inc a
+.h1 sta tmp
+    lda py : sec : sbc oy : bcs h2 : eor #&FF : inc a
+.h2 cmp tmp : bcs h3 : lda tmp      \ distance: the larger of the two
+.h3 cmp tmp3 : bcs hn
+    sta tmp3
+    lda px : sta rx : lda py : sta ry
+.hn inc bi : bra h
+.hunted
+    lda tmp3 : cmp #&FF : bne head
+    ldy foe : lda treeon,y : beq roam  \ nothing left but the tree
+    lda treex,y : sta rx : lda treey,y : sta ry
+.head
+    lda rx : sec : sbc ox : jsr sign3 : sta tmp2
+    lda ry : sec : sbc oy : jsr sign3
+    sta tmp3 : asl a : adc tmp3 : adc tmp2 : tax   \ (dy+1)*3 + (dx+1)
+    lda towards,x : bmi roam
+    sta dir : jsr step : bcc moved
+.roam
+    jsr random : and #7 : sta dir
+    jsr step
+.moved
+    ldx w
+    rts
+
+\ step: aim gorilla w one cell in direction dir, unless that is sea or
+\ off the map. Carry set if it can't.
+.step
+    ldx dir
+    lda ox : clc : adc dxtab,x : cmp #MAPW-1 : bcs no : sta px
+    lda oy : clc : adc dytab,x : cmp #MAPW-1 : bcs no : sta py
+    jsr cell_flat : cmp #0 : beq no
+    ldx w
+    lda dir : sta wdir,x
+    lda px : asl a : asl a : ora #2 : sta wtx,x
+    lda py : asl a : asl a : ora #2 : sta wty,x
+    clc : rts
+.no sec : rts
 }
 
 \ attack: walker w meets enemy building at (px,py), content in tmp2,
@@ -1131,6 +1302,10 @@ ENDMACRO
     dex : bpl cp
     ldx #MAXW-1
 .wp lda wstate,x : beq wn
+    cmp #2 : bne folk
+    dec wstr,x : bne wn                 \ a hungry gorilla wastes away
+    stz wstate,x : bra wn
+.folk
     ldy wown,x
     lda wstr,x : clc : adc pop_lo,y : sta pop_lo,y
     bcc wn
@@ -1227,7 +1402,7 @@ ENDMACRO
 {
     lda simt : and #127 : cmp #64 : bne done
     jsr ai_target : bcs done
-    jsr random : and #7 : cmp #7 : bcs done
+    jsr random : and #7                 \ any of the eight powers
     ldx #1 : stx own
     jmp cast
 .done
@@ -1357,7 +1532,7 @@ ENDMACRO
     lda eclt+1 : beq e1 : lda #1
 .e1 sta hv+8
     stz hv+9                        \ powers we can afford
-    ldx #6
+    ldx #NPOW-1
 .af lda nana_lo : cmp pcost_lo,x : lda nana_hi : sbc pcost_hi,x : rol hv+9
     dex : bpl af
     ldx #HVN-1
@@ -1541,7 +1716,9 @@ ENDMACRO
     phy : jsr cell_sprite : ply
 .tn dey : bpl tr
     ldx ci : lda vhead,x
-.wl cmp #&FF : beq done
+.wl cmp #&FF : bne wmore
+    jmp done
+.wmore
     sta wcur : tax
     lda wx,x : sec : sbc vx4 : sta rx
     lda wy,x : sec : sbc vy4 : sta ry
@@ -1558,13 +1735,22 @@ ENDMACRO
     clc : adc #VIEW_Y0 - 7 : sec : sbc tmp
     sta line
     ldx wcur : ldy wown,x
+    lda wstate,x : cmp #2 : beq big
     lda wlk_lo,y : sta src
     lda wlk_hi,y : sta src+1
     lda #2 : sta sw
     lda #8 : sta sh
+    bra plot
+.big
+    lda gor_lo,y : sta src
+    lda gor_hi,y : sta src+1
+    lda #3 : sta sw
+    lda #9 : sta sh
+    dec line
+.plot
     jsr plot_sprite
     ldx wcur : lda wnext,x
-    bra wl
+    jmp wl
 .done
     rts
 }
@@ -1600,6 +1786,8 @@ ENDMACRO
 .bld_h  EQUB 7, 10, 12, 7, 10, 12
 .wlk_lo EQUB LO(gfx_walker_p), LO(gfx_walker_r)
 .wlk_hi EQUB HI(gfx_walker_p), HI(gfx_walker_r)
+.gor_lo EQUB LO(gfx_gorilla_p), LO(gfx_gorilla_r)
+.gor_hi EQUB HI(gfx_gorilla_p), HI(gfx_gorilla_r)
 
 .draw_cursor
 {
@@ -1686,21 +1874,21 @@ HUD = SCREEN + (HUD_LINE DIV 8) * 640
 .pic pha
     lda barcol,x : clc : adc #3 : tax : pla
     jsr glyph_at
-.nx inc bar : lda bar : cmp #7 : bne b
+.nx inc bar : lda bar : cmp #NPOW : bne b
     lda hv+7 : beq e1
     lda #HUD_LINE : sta line
-    lda #LO(gfx_powers + 6 * 14) : ldy #HI(gfx_powers + 6 * 14) : ldx #42 : jsr glyph_at
+    lda #LO(gfx_powers + ECLIPSE * 14) : ldy #HI(gfx_powers + ECLIPSE * 14) : ldx #42 : jsr glyph_at
 .e1 lda hv+8 : beq e2
     lda #HUD_LINE : sta line
-    lda #LO(gfx_powers + 6 * 14) : ldy #HI(gfx_powers + 6 * 14) : ldx #68 : jsr glyph_at
+    lda #LO(gfx_powers + ECLIPSE * 14) : ldy #HI(gfx_powers + ECLIPSE * 14) : ldx #68 : jsr glyph_at
 .e2 rts
 }
-.barcol  EQUB 2, 13, 24, 35, 46, 57, 68
-.bitmask EQUB 1, 2, 4, 8, 16, 32, 64
-.pico_lo FOR i, 0, 6 : EQUB LO(gfx_powers + i * 14) : NEXT
-.pico_hi FOR i, 0, 6 : EQUB HI(gfx_powers + i * 14) : NEXT
-.pdim_lo FOR i, 0, 6 : EQUB LO(gfx_powers_dim + i * 14) : NEXT
-.pdim_hi FOR i, 0, 6 : EQUB HI(gfx_powers_dim + i * 14) : NEXT
+.barcol  EQUB 2, 12, 22, 32, 42, 52, 62, 72
+.bitmask EQUB 1, 2, 4, 8, 16, 32, 64, 128
+.pico_lo FOR i, 0, NPOW-1 : EQUB LO(gfx_powers + i * 14) : NEXT
+.pico_hi FOR i, 0, NPOW-1 : EQUB HI(gfx_powers + i * 14) : NEXT
+.pdim_lo FOR i, 0, NPOW-1 : EQUB LO(gfx_powers_dim + i * 14) : NEXT
+.pdim_hi FOR i, 0, NPOW-1 : EQUB HI(gfx_powers_dim + i * 14) : NEXT
 
 \ ------------------------------------------------------------------
 \ Sound. sfx: play sound A from sfxtab (an 8-byte SOUND block); keeps X
@@ -1708,9 +1896,11 @@ HUD = SCREEN + (HUD_LINE DIV 8) * 640
 \ S toggles the MOS sound suppression flag (*FX210).
 SFX_RAISE = 0 : SFX_LOWER = 1 : SFX_NOPE = 2 : SFX_TREE = 3
 SFX_SETTLE = 4 : SFX_FIGHT = 5 : SFX_CAPTURE = 6
-SFX_POWER = 7                           \ 7-13: the seven powers
-SFX_VOLC2 = 14 : SFX_ECL2 = 15
-SFX_WIN = 16 : SFX_LOSE = 20            \ four notes each
+SFX_POWER = 7                           \ 7-14: the powers, in pjump order
+SFX_VOLC2 = 15 : SFX_ECL2 = 16
+SFX_WIN = 17 : SFX_LOSE = 21            \ four notes each
+SFX_GOR2 = 25 : SFX_SMASH = 26
+SFX_COUNT = 27
 
 .sfx
 {
@@ -1772,6 +1962,7 @@ ENDMACRO
     SND &11, 3, 180, 6          \ banana skins
     SND &10, 1, 4, 8            \ termites
     SND &10, 4, 5, 40           \ monsoon
+    SND &10, 1, 6, 3            \ gorilla: a thump
     SND &10, 4, 6, 25           \ volcano
     SND &12, 2, 129, 10         \ harvest festival
     SND &13, 3, 137, 16         \ eclipse
@@ -1785,6 +1976,9 @@ ENDMACRO
     SND 1, -12, 105, 6
     SND 1, -12, 97, 6
     SND 1, -12, 81, 16
+    SND &11, 3, 45, 8           \ gorilla, second voice: a low growl
+    SND &10, 4, 4, 6            \ a building smashed
+ASSERT P% - sfxtab = SFX_COUNT * 8
 
 \ ------------------------------------------------------------------
 \ Minimap: the whole island as a diamond in the top right corner, turned
@@ -2074,6 +2268,8 @@ FOR r, 0, SCR_ROWS - 1 : EQUB HI(SCREEN + r * 640) : NEXT
 .gfx_cursor     INCBIN "build/cursor.bin"
 .gfx_walker_p   INCBIN "build/walker_p.bin"
 .gfx_walker_r   INCBIN "build/walker_r.bin"
+.gfx_gorilla_p  INCBIN "build/gorilla_p.bin"
+.gfx_gorilla_r  INCBIN "build/gorilla_r.bin"
 .gfx_hut_p      INCBIN "build/hut_p.bin"
 .gfx_hut_r      INCBIN "build/hut_r.bin"
 .gfx_house_p    INCBIN "build/house_p.bin"

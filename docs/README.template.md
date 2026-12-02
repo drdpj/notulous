@@ -28,7 +28,7 @@ SHIFT+BREAK, or type `*RUN NOTUL`.
 | Cursor keys | Move the cursor; hold to keep moving (the view scrolls to follow) | |
 | A | Raise the land at the cursor | 1 |
 | Z | Lower the land at the cursor | 1 |
-| B | {{icon:tree}} **Banana Tree**: plant (or move) your tree at the cursor | 30 |
+| B | {{icon:tree}} **Banana Tree**: plant (or move) your tree at the cursor; B on the tree pulls it up | 30 |
 | S | Sound off / on | |
 | SPACE | Start a new world after VICTORY or DEFEAT | |
 
@@ -37,8 +37,9 @@ held keys repeat at a steady rate.
 
 ### Powers
 
-Keys 1–7 cast a power at the cursor. The bar across the top of the
-screen shows them; a power's icon is faded until you can afford it.
+Keys 1–8 cast a power at the cursor. The bar across the top of the
+screen shows them in order of cost; a power's icon is faded until you
+can afford it.
 
 | Key | Icon | Power | What it does | Nana |
 |---|---|---|---|---|
@@ -46,9 +47,10 @@ screen shows them; a power's icon is faded until you can afford it.
 | 2 | {{icon:skins}} | **Banana Skins** | Peels {{icon:peels}} lie around the cursor for a while; enemy walkers on them slip off in random directions, sometimes into the sea | 80 |
 | 3 | {{icon:termites}} | **Termites** | Enemy buildings near the cursor lose half their people; empty ones collapse | 150 |
 | 4 | {{icon:monsoon}} | **Monsoon** | The sea rises two levels for a while, flooding low ground on *both* sides | 250 |
-| 5 | {{icon:volcano}} | **Volcano** | A mountain bursts up at the cursor, flattening everything near it | 400 |
-| 6 | {{icon:harvest}} | **Harvest Festival** | All your settlements fill up at once | 600 |
-| 7 | {{icon:eclipse}} | **Eclipse** | The rival earns no Nana and its people wander aimlessly for a while; its mark shows beside the rival's population | 1000 |
+| 5 | {{icon:gorilla}} | **Gorilla** | A gorilla {{icon:gorilla_player}} appears at the cursor and hunts the rival's nearest settlements, smashing them and fighting any walkers it meets. Each settlement it smashes costs it one strength per person inside, it gets hungry over time, and it can't swim | 300 |
+| 6 | {{icon:volcano}} | **Volcano** | A mountain bursts up at the cursor, flattening everything near it | 400 |
+| 7 | {{icon:harvest}} | **Harvest Festival** | All your settlements fill up at once | 600 |
+| 8 | {{icon:eclipse}} | **Eclipse** | The rival earns no Nana and its people wander aimlessly for a while; its mark shows beside the rival's population | 1000 |
 
 ## How it plays
 
@@ -59,12 +61,18 @@ screen shows them; a power's icon is faded until you can afford it.
 - Settled people earn their side Nana: one for every 32 settled people
   each growth tick (about every 1.3 seconds).
 - Changing the land under a settlement knocks it down.
-- Walkers with nowhere to settle head for their side's banana tree.
-  Friendly walkers that meet at the tree join into one stronger walker.
-- Enemy walkers that meet fight; the stronger survives. A walker next
-  to an enemy building attacks it and may capture it.
+- While your banana tree stands, your walkers rally to it instead of
+  settling the first free land: they only settle within two cells of
+  it. Plant it in the rival's lands to send your people to war, or pull
+  it up (B on the tree) to let them spread out at home again. Walkers
+  with nowhere to settle head for the tree too, and friendly walkers
+  that meet at the tree join into one stronger walker.
+- Enemy walkers that meet or pass next to each other fight; the
+  stronger survives, weakened by the fight. A walker on or next to an
+  enemy building attacks it and may capture it.
 - The rival levels land for its own settlements, plants its tree on
-  your settlements when it outnumbers you, and casts powers at you.
+  your settlements when it outnumbers you (and its people march on
+  you), and casts powers at you, gorillas included.
 - The status line shows your Nana {{icon:nana}}, your population
   {{icon:pop_player}} and the rival's population {{icon:pop_rival}}.
   Wipe out the rival to win.

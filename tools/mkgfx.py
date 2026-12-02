@@ -250,14 +250,29 @@ BANANA_TREE = [
     ".TTTTTT.",
 ]
 
+# in order of cost, as the game's pjump table
 POWER_ICONS = [
     ["Y...", ".Y..", "YY..", ".YY.", "..Y.", ".YY.", "Y..."],   # quake: a crack
     ["..Y.", ".YY.", "YYY.", "Y.Y.", "Y..Y", "....", "...."],   # banana skin
     ["R.R.", ".R..", "RRR.", ".R..", "RRR.", "R.R.", "...."],   # termite
     ["..C.", ".CC.", ".CC.", "CCCC", "CCCC", ".CC.", "...."],   # monsoon drop
+    [".MM.", "MWWM", ".MM.", "MMMM", "M..M", "M..M", "...."],   # gorilla
     ["Y.R.", ".R..", ".M..", "MMM.", "MMMM", "MMMM", "...."],   # volcano
     [".G..", "YYY.", "YYYY", "RRRR", ".RR.", "....", "...."],   # harvest
     [".KK.", "KWWK", "WKKW", "WKKW", "KWWK", ".KK.", "...."],   # eclipse
+]
+
+# a gorilla: black fur, team-coloured face and chest; 6 pixels wide
+GORILLA = [
+    "..KK..",
+    ".KTTK.",
+    "..KK..",
+    "KKKKKK",
+    "KKTTKK",
+    "K.KK.K",
+    "K.KK.K",
+    ".KKKK.",
+    ".K..K.",
 ]
 
 PEELS = [
@@ -358,7 +373,7 @@ def main():
     for side, col in (("p", "B"), ("r", "R")):
         for name, rows in (("walker", WALKER), ("hut", HUT), ("house", HOUSE),
                            ("hall", HALL), ("icon_pop", POP_ICON),
-                           ("tree", BANANA_TREE)):
+                           ("tree", BANANA_TREE), ("gorilla", GORILLA)):
             files[f"{name}_{side}"] = art(team(rows, col))
     open(f"{out_dir}/font.inc", "w").write(
         "".join(f"MAPCHAR '{c}', {i}\n" for i, c in enumerate(FONT_CHARS)))
