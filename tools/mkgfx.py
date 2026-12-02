@@ -329,6 +329,12 @@ def font():
     return out
 
 
+def dim(rows):
+    """A checkerboard of the icon's pixels: the 'can't afford it' look."""
+    return ["".join(c if (x + y) % 2 == 0 else "." for x, c in enumerate(r))
+            for y, r in enumerate(rows)]
+
+
 def team(rows, colour):
     return [r.replace("T", colour) for r in rows]
 
@@ -346,6 +352,7 @@ def main():
         "font": font(),
         "icon_nana": art(NANA_ICON),
         "powers": b"".join(art(i) for i in POWER_ICONS),
+        "powers_dim": b"".join(art(dim(i)) for i in POWER_ICONS),
         "peels": art(PEELS),
     }
     for side, col in (("p", "B"), ("r", "R")):

@@ -7,6 +7,9 @@ PYTHON  := python3
 
 all: build/notulous.ssd
 
+# never leave a half-built disc behind for 'make disc' to copy
+.DELETE_ON_ERROR:
+
 build/gfx.stamp: tools/mkgfx.py
 	mkdir -p build
 	$(PYTHON) tools/mkgfx.py build

@@ -57,7 +57,12 @@ ECL_T    = 20
 HVN      = 10               \ status values tracked for redraw
 KEY_DELAY = 25              \ key auto-repeat: first repeat after (cs)
 KEY_RATE = 5                \ then one repeat per this many cs
+GROW_MASK = 7               \ a building grows on 1 tick in GROW_MASK+1
+SPLIT_MIN = 8               \ only settlements with room for this many send people out
 NANA_DIV = 32               \ a side earns 1 nana per this many settled
+MINI_COL = 64               \ minimap: byte column and line of its top left
+MINI_LINE = 12
+MINIBUF  = &BC00            \ 16 x 32 bytes of minimap terrain (not saved)
 ERN      = 32               \ back-row sprites remembered per buffer
 
 \ ---- zero page -----------------------------------------------------
@@ -181,6 +186,14 @@ ORG &0400
 .eline      SKIP 1
 .elines     SKIP 1
 .ew8        SKIP 1
+.mline      SKIP 1          \ minimap: next line to refresh
+.mneed      SKIP 2          \ per buffer: minimap needs copying to it
+.mh         SKIP 1
+.mcolor     SKIP 1
+.mpx        SKIP 1
+.mln        SKIP 1
+.ovx        SKIP 1          \ view position the minimap last showed
+.ovy        SKIP 1
 ASSERT P% <= &0800
 
 ORG &0E00
@@ -258,6 +271,9 @@ ENDMACRO
     lda clkbuf+1 : ora #1 : sta seed+1
     jsr gen_map
     jsr place_walkers
+    stz mline
+    ldx #16
+.mm phx : jsr mini_update : plx : dex : bne mm
 
     lda #28 : sta viewx : sta viewy
     lda #32 : sta curx : sta cury
@@ -770,6 +786,7 @@ ENDMACRO
     lda #1 : sta grow
     lda simt : and #15 : sta phase
     jsr building_pass
+    jsr mini_update
     lda phase : bne done
     jsr tick_effects
     jsr ai_tick
@@ -1043,12 +1060,17 @@ ENDMACRO
     lda (cptr) : and #15 : sta bpop
     lda (cptr) : and #&40 : beq o0 : lda #1
 .o0 sta own
-    lda tmp2 : cmp #&FF : beq destroy : cmp #0 : beq destroy
+    lda tmp2 : cmp #&FF : beq gone : cmp #0 : bne land
+.gone jmp destroy
+.land
     lda grow : beq nextb
     jsr capacity
     lda bpop : cmp cap : bcs full
+    jsr random : and #GROW_MASK : bne store    \ a new follower now and then
     inc bpop : bra store
 .full
+    lda cap : cmp #SPLIT_MIN : bcc store    \ too cramped to send anyone
+    lda bpop
     lsr a : sta tmp2                \ half of them leave
     lda wfull : bne store           \ no room for walkers this round
     jsr spawn_walker : bcc left
@@ -1296,6 +1318,15 @@ ENDMACRO
     lda #1 : sta changed
     lda curx : sta oldcx : lda cury : sta oldcy
 .nomove
+    lda viewx : cmp ovx : bne vmove
+    lda viewy : cmp ovy : beq vsame
+.vmove
+    lda viewx : sta ovx : lda viewy : sta ovy
+    lda #1 : sta mneed : sta mneed+1
+.vsame
+    lda mneed : ora mneed+1 : beq nomini
+    lda #1 : sta changed
+.nomini
     \ status line changed?
     lda nana_lo : sta hv : lda nana_hi : sta hv+1
     lda pop_lo : sta hv+2 : lda pop_hi : sta hv+3
@@ -1331,12 +1362,14 @@ ENDMACRO
     dec vdirty
     jsr clear_view
     ldx ebuf : stz er_n,x
+    lda #1 : sta mneed,x            \ the clear took part of the minimap
     bra noclear
 .erase
     jsr erase_old                   \ just where sprites stuck out before
 .noclear
     jsr draw_terrain
     jsr draw_cursor
+    jsr mini_blit
     jmp draw_hud
 }
 
@@ -1625,9 +1658,12 @@ HUD = SCREEN + (HUD_LINE DIV 8) * 640
     inx : ldy font_hi,x : lda font_lo,x : pha   \ digit bar+1
     ldx bar : lda barcol,x : tax : pla
     jsr glyph_at
-    ldx bar : lda bitmask,x : and hv+9 : beq nx
     lda #1 : sta line
-    ldy pico_hi,x : lda pico_lo,x : pha
+    ldx bar : lda bitmask,x : and hv+9 : beq poor
+    ldy pico_hi,x : lda pico_lo,x : bra pic
+.poor
+    ldy pdim_hi,x : lda pdim_lo,x               \ dimmed: can't afford it
+.pic pha
     lda barcol,x : clc : adc #3 : tax : pla
     jsr glyph_at
 .nx inc bar : lda bar : cmp #7 : bne b
@@ -1643,6 +1679,118 @@ HUD = SCREEN + (HUD_LINE DIV 8) * 640
 .bitmask EQUB 1, 2, 4, 8, 16, 32, 64
 .pico_lo FOR i, 0, 6 : EQUB LO(gfx_powers + i * 14) : NEXT
 .pico_hi FOR i, 0, 6 : EQUB HI(gfx_powers + i * 14) : NEXT
+.pdim_lo FOR i, 0, 6 : EQUB LO(gfx_powers_dim + i * 14) : NEXT
+.pdim_hi FOR i, 0, 6 : EQUB HI(gfx_powers_dim + i * 14) : NEXT
+
+\ ------------------------------------------------------------------
+\ Minimap: the whole island as a diamond in the top right corner, turned
+\ like the main view. Minimap pixel (p, l), p and l in 0..31, shows map
+\ cell x = 2p + h - 31, y = h + 31 - 2p, where h = 2l + 1.
+
+\ mini_update: work out two lines of MINIBUF; after all 32, every buffer
+\ needs the new picture
+.mini_update
+{
+    lda #2 : sta k
+.ln lda mline : asl a                         \ src = MINIBUF + mline * 16
+    asl a : asl a : asl a : sta src
+    lda mline : lsr a : lsr a : lsr a : lsr a : clc : adc #HI(MINIBUF) : sta src+1
+    lda mline : asl a : ina : sta mh         \ h = 2l + 1
+    ldx #0
+.bl txa : asl a : jsr sample                 \ left pixel p = 2b
+    tay : lda lefttab,y : sta tmp3
+    txa : asl a : ina : jsr sample           \ right pixel p = 2b + 1
+    tay : lda righttab,y : ora tmp3
+    phx : ply : sta (src),y
+    inx : cpx #16 : bne bl
+    lda mline : ina : and #31 : sta mline
+    bne nx
+    lda #1 : sta mneed : sta mneed+1
+.nx dec k : bne ln
+    rts
+
+\ sample: A = p -> A = colour of minimap pixel (p, mline). Keeps X.
+.sample
+    asl a : sta tmp2                         \ 2p
+    clc : adc mh : sec : sbc #31 : cmp #MAPW-1 : bcs out : sta px
+    lda mh : clc : adc #31 : sec : sbc tmp2 : cmp #MAPW-1 : bcs out : sta py
+    jsr map_addr
+    lda (mptr) : cmp sea : beq wet : bcc wet
+    cmp #4 : bcs high
+    lda #2 : rts                             \ low land: green
+.high lda #3 : rts                           \ high land: yellow
+.wet lda #4 : rts                            \ sea: blue
+.out lda #0 : rts
+}
+
+\ mini_blit: copy the minimap into the buffer being drawn, then dot in
+\ the settlements and an outline of the view
+.mini_blit
+{
+    ldx ebuf : lda mneed,x : bne go
+    rts
+.go stz mneed,x
+    lda #LO(MINIBUF) : sta src : lda #HI(MINIBUF) : sta src+1
+    lda #MINI_LINE : sta line
+    lda #32 : sta cnt
+.l  ldy line
+    lda line_lo,y : clc : adc #LO(MINI_COL * 8) : sta scr
+    lda line_hi,y : adc #HI(MINI_COL * 8) : sta scr+1
+    FOR b, 0, 15
+      ldy #b : lda (src),y : ldy #b * 8 : sta (scr),y
+    NEXT
+    lda src : clc : adc #16 : sta src : bcc nc : inc src+1
+.nc inc line
+    dec cnt : beq bld : jmp l
+.bld
+    \ settlements: white for ours, red for the rival's
+    stz bi
+.bb ldy bi : cpy nb : bcs view
+    lda bx,y : sta px : lda by,y : sta py
+    jsr map_addr
+    lda (cptr) : and #&40 : beq b0 : lda #1 : bra bc
+.b0 lda #7
+.bc jsr mini_dot
+    inc bi : bra bb
+.view
+    \ the view: dots along its four edges, in magenta
+    stz tmp3
+.vl lda viewx : clc : adc tmp3 : sta px : lda viewy : sta py
+    lda #5 : jsr mini_dot
+    lda viewy : clc : adc #VIEW : sta py
+    lda #5 : jsr mini_dot
+    lda viewy : clc : adc tmp3 : sta py : lda viewx : sta px
+    lda #5 : jsr mini_dot
+    lda viewx : clc : adc #VIEW : sta px
+    lda #5 : jsr mini_dot
+    lda tmp3 : clc : adc #2 : sta tmp3 : cmp #VIEW+1 : bcc vl
+    rts
+}
+
+\ mini_dot: plot colour A at the minimap pixel for map cell (px, py)
+.mini_dot
+{
+    sta mcolor
+    lda px : sec : sbc py : clc : adc #62 : lsr a : lsr a : sta mpx
+    lda px : clc : adc py : lsr a : lsr a : cmp #32 : bcs off
+    clc : adc #MINI_LINE : tay
+    lda line_lo,y : clc : adc #LO(MINI_COL * 8) : sta scr
+    lda line_hi,y : adc #HI(MINI_COL * 8) : sta scr+1
+    lda mpx : cmp #32 : bcs off
+    lsr a : php                              \ carry: the right pixel
+    asl a : asl a : asl a : tay
+    ldx mcolor
+    plp : bcs right
+    lda (scr),y : and #&55 : ora lefttab,x : sta (scr),y
+.off rts
+.right
+    lda (scr),y : and #&AA : ora righttab,x : sta (scr),y
+    rts
+}
+
+\ MODE 2 byte bits for logical colour c as the left / right pixel
+.lefttab  FOR c, 0, 15 : EQUB ((c AND 8) * 16) OR ((c AND 4) * 8) OR ((c AND 2) * 4) OR ((c AND 1) * 2) : NEXT
+.righttab FOR c, 0, 15 : EQUB ((c AND 8) * 8) OR ((c AND 4) * 4) OR ((c AND 2) * 2) OR (c AND 1) : NEXT
 
 \ hud_number: numlo/numhi as four digits starting at byte column X
 .hud_number
@@ -1832,6 +1980,7 @@ FOR r, 0, SCR_ROWS - 1 : EQUB HI(SCREEN + r * 640) : NEXT
 .gfx_tree_p     INCBIN "build/tree_p.bin"
 .gfx_tree_r     INCBIN "build/tree_r.bin"
 .gfx_powers     INCBIN "build/powers.bin"
+.gfx_powers_dim INCBIN "build/powers_dim.bin"
 .gfx_peels      INCBIN "build/peels.bin"
 .gfx_icon_nana  INCBIN "build/icon_nana.bin"
 .gfx_icon_pop_p INCBIN "build/icon_pop_p.bin"
@@ -1847,6 +1996,7 @@ INCLUDE "build/font.inc"
 INCLUDE "build/font_reset.inc"           \ plain ASCII again
 
 .code_end
+ASSERT code_end <= MINIBUF
 SAVE "CODE", code_start, code_end, game_start
 PRINT "Sideways code+data: ", ~code_start, "-", ~code_end, " (", &C000 - code_end, " bytes free)"
 

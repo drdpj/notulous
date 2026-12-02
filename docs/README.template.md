@@ -37,8 +37,7 @@ held keys repeat at a steady rate.
 ### Powers
 
 Keys 1–7 cast a power at the cursor. The bar across the top of the
-screen shows them; a power's icon appears there only when you can
-afford it.
+screen shows them; a power's icon is faded until you can afford it.
 
 | Key | Icon | Power | What it does | Nana |
 |---|---|---|---|---|
@@ -52,9 +51,10 @@ afford it.
 
 ## How it plays
 
-- Walkers settle on flat, empty land. Settlements grow to fit the flat
-  land around them, from huts through houses to halls, and send out
-  new walkers when they are full.
+- Walkers settle on flat, empty land. Settlements slowly grow to fit
+  the flat land around them, from huts through houses to halls. When a
+  house or hall is full, half its people leave to settle elsewhere;
+  huts are too small to send anyone out.
 - Settled people earn their side Nana: one for every 32 settled people
   each growth tick (about every 1.3 seconds).
 - Changing the land under a settlement knocks it down.
@@ -67,6 +67,9 @@ afford it.
 - The status line shows your Nana {{icon:nana}}, your population
   {{icon:pop_player}} and the rival's population {{icon:pop_rival}}.
   Wipe out the rival to win.
+- The minimap in the top right shows the whole island: low land in
+  green, high land in yellow, your settlements in white, the rival's in
+  red, and the edges of your view in magenta.
 
 ## Building from source
 
@@ -91,8 +94,7 @@ add `--no-screenshot` to skip it), and writes `README.md`.
 
 ## Status
 
-Playable. Balance is still being tuned. Still to come: an overview
-minimap.
+Playable. Balance is still being tuned.
 
 ## Licence
 

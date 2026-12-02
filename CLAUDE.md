@@ -78,7 +78,8 @@ Use `create_machine` with `model: "Master"` and `boot_disc` with the disc.
 
   The screen sits at `&4180–&7FFF` in both main and shadow RAM.
   Everything else (code and graphics) lives in sideways RAM bank 4 at
-  `&8000`.
+  `&8000`, with the minimap's terrain picture (`MINIBUF`, 512 bytes) at
+  `&BC00` in the same bank; code must end below it (there's an `ASSERT`).
 - **Main loop.** Read keys, step the simulation, render, wait for
   vsync, flip.
   - The loop skips the simulation on a loop where the cursor moved, but
@@ -112,6 +113,13 @@ Use `create_machine` with `model: "Master"` and `boot_disc` with the disc.
 - **Powers.** `cast` dispatches through `pjump`. Costs are in
   `pcost_lo`/`pcost_hi`, and icons come from `POWER_ICONS` in
   `mkgfx.py`. Timed effects run down in `tick_effects`.
+- **Minimap.** `mini_update` works out two lines of `MINIBUF` per
+  simulation step. Once the whole picture is fresh, or after a scroll or
+  a view clear, `mneed` marks each buffer, and `mini_blit` copies the
+  picture in and dots settlements and the view outline on top.
+- **Growth.** A settlement gains a follower on 1 growth tick in
+  `GROW_MASK+1`. Only settlements with room for `SPLIT_MIN` or more send
+  walkers out when full.
 - **Sea level.** Monsoon sets `sea` above 0. Everything treats a cell as
   water through `cell_flat` (0 = water), and the renderer clamps
   heights to `sea`. Use `cell_flat` rather than testing heights for 0.
