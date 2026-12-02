@@ -120,6 +120,11 @@ Use `create_machine` with `model: "Master"` and `boot_disc` with the disc.
 - **Growth.** A settlement gains a follower on 1 growth tick in
   `GROW_MASK+1`. Only settlements with room for `SPLIT_MIN` or more send
   walkers out when full.
+- **Sound.** `sfx` plays entry A of `sfxtab` (8-byte SOUND blocks, the
+  `SND` macro) through OSWORD 7, keeping X and Y. Sounds flush their
+  channel (`&1n`) so the game never waits on a full sound queue; only
+  `jingle` queues notes. Envelopes 1–4 are set at start from `envtab`.
+  S toggles `*FX210`.
 - **Sea level.** Monsoon sets `sea` above 0. Everything treats a cell as
   water through `cell_flat` (0 = water), and the renderer clamps
   heights to `sea`. Use `cell_flat` rather than testing heights for 0.

@@ -194,6 +194,7 @@ ORG &0400
 .mln        SKIP 1
 .ovx        SKIP 1          \ view position the minimap last showed
 .ovy        SKIP 1
+.sblk       SKIP 14         \ SOUND / ENVELOPE parameter block
 ASSERT P% <= &0800
 
 ORG &0E00
@@ -235,6 +236,7 @@ ENDMACRO
     lda #11 : ldx #KEY_DELAY : ldy #0 : jsr OSBYTE  \ auto-repeat delay
     lda #12 : ldx #KEY_RATE : ldy #0 : jsr OSBYTE   \ and rate
     lda #15 : ldx #1 : jsr OSBYTE                   \ empty the buffer
+    jsr set_envelopes
 
     \ 200-line display starting at SCREEN
     ldx #0
@@ -545,11 +547,15 @@ ENDMACRO
     cmp #'A' : beq raise
     cmp #'Z' : beq lower
     cmp #'B' : beq tree
+    cmp #'S' : beq snd
     txa : sec : sbc #'1' : cmp #7 : bcs kq      \ keys 1-7 cast powers
     jsr player_cast
     bra kq
 .tree
     jsr plant_tree
+    bra kq
+.snd
+    lda #210 : ldx #1 : ldy #&FF : jsr OSBYTE   \ sound off / on
     bra kq
 .raise
     lda curx : sta px : lda cury : sta py
@@ -557,6 +563,7 @@ ENDMACRO
     ldy #0 : lda #RAISE_COST : jsr pay : bcs kj
     jsr raise_point
     jsr check_buildings
+    lda #SFX_RAISE : jsr sfx
 .kj jmp kq
 .lower
     lda curx : sta px : lda cury : sta py
@@ -564,6 +571,7 @@ ENDMACRO
     ldy #0 : lda #RAISE_COST : jsr pay : bcs kj
     jsr lower_point
     jsr check_buildings
+    lda #SFX_LOWER : jsr sfx
     jmp kq
 .keysdone
     \ keep the cursor inside the view, scrolling the view if needed
@@ -594,6 +602,7 @@ ENDMACRO
     ldy #0 : lda #TREE_COST : jsr pay : bcs done
     lda px : sta treex : lda py : sta treey
     lda #1 : sta treeon : sta force
+    lda #SFX_TREE : jsr sfx
 .done
     rts
 }
@@ -612,7 +621,9 @@ ENDMACRO
     lda nana_hi,y : sbc costhi : bcc no
     sta nana_hi,y : txa : sta nana_lo,y
     clc : rts
-.no sec : rts
+.no cpy #0 : bne ai
+    lda #SFX_NOPE : jsr sfx             \ the player can't afford it
+.ai sec : rts
 }
 
 \ ------------------------------------------------------------------
@@ -626,10 +637,14 @@ ENDMACRO
     ldy own : jsr pay16 : bcs no
     lda own : eor #1 : sta foe
     lda #1 : sta force
+    ldx pw
+    lda psnd2,x : bmi one : jsr sfx
+.one lda pw : clc : adc #SFX_POWER : jsr sfx
     lda pw : asl a : tax
     jmp (pjump,x)
 .no rts
 }
+.psnd2  EQUB &FF, &FF, &FF, &FF, SFX_VOLC2, &FF, SFX_ECL2   \ second voice
 .pjump  EQUW p_quake, p_skins, p_termites, p_monsoon, p_volcano, p_harvest, p_eclipse
 .pcost_lo EQUB LO(50), LO(80), LO(150), LO(250), LO(400), LO(600), LO(1000)
 .pcost_hi EQUB HI(50), HI(80), HI(150), HI(250), HI(400), HI(600), HI(1000)
@@ -841,6 +856,7 @@ ENDMACRO
     lda wy,y : lsr a : lsr a : cmp py : bne claim
     lda wown,y : cmp wown,x : beq friend
     \ battle: the stronger survives, weakened by the loser
+    lda #SFX_FIGHT : jsr sfx
     lda wstr,x : cmp wstr,y : beq both : bcc lose
     sec : sbc wstr,y : sta wstr,x
     lda #0 : sta wstate,y
@@ -909,6 +925,9 @@ ENDMACRO
     ldy nb : lda px : sta bx,y : lda py : sta by,y
     inc nb
     stz wstate,x
+    lda own : bne quiet
+    lda #SFX_SETTLE : jsr sfx
+.quiet
     rts
 .occupied
     sta tmp2
@@ -995,7 +1014,7 @@ ENDMACRO
     lda wstr,x : cmp bpop : beq tie : bcc weaker
     sec : sbc bpop : jsr clamp15        \ stronger: take it over
     ora #&80 : ldy own : ora ownbit,y : sta (cptr)
-    rts
+    lda #SFX_CAPTURE : jmp sfx
 .weaker
     lda bpop : sec : sbc wstr,x : sta tmp
     lda tmp2 : and #&C0 : ora tmp : sta (cptr)
@@ -1127,10 +1146,11 @@ ENDMACRO
     \ has a side been wiped out?
     lda pop_lo+1 : ora pop_hi+1 : bne ralive
     lda #1 : sta gameover               \ the rival is gone
-    rts
+    lda #SFX_WIN : jmp jingle
 .ralive
     lda pop_lo : ora pop_hi : bne done
     lda #2 : sta gameover               \ we are gone
+    lda #SFX_LOSE : jmp jingle
 .done
     rts
 }
@@ -1681,6 +1701,90 @@ HUD = SCREEN + (HUD_LINE DIV 8) * 640
 .pico_hi FOR i, 0, 6 : EQUB HI(gfx_powers + i * 14) : NEXT
 .pdim_lo FOR i, 0, 6 : EQUB LO(gfx_powers_dim + i * 14) : NEXT
 .pdim_hi FOR i, 0, 6 : EQUB HI(gfx_powers_dim + i * 14) : NEXT
+
+\ ------------------------------------------------------------------
+\ Sound. sfx: play sound A from sfxtab (an 8-byte SOUND block); keeps X
+\ and Y. Most sounds flush their channel, so they never wait for a queue.
+\ S toggles the MOS sound suppression flag (*FX210).
+SFX_RAISE = 0 : SFX_LOWER = 1 : SFX_NOPE = 2 : SFX_TREE = 3
+SFX_SETTLE = 4 : SFX_FIGHT = 5 : SFX_CAPTURE = 6
+SFX_POWER = 7                           \ 7-13: the seven powers
+SFX_VOLC2 = 14 : SFX_ECL2 = 15
+SFX_WIN = 16 : SFX_LOSE = 20            \ four notes each
+
+.sfx
+{
+    phx : phy
+    asl a : asl a : asl a : tax
+    ldy #0
+.c  lda sfxtab,x : sta sblk,y
+    inx : iny : cpy #8 : bne c
+    lda #7 : ldx #LO(sblk) : ldy #HI(sblk) : jsr OSWORD
+    ply : plx
+    rts
+}
+
+\ jingle: sounds A to A+3, queued one after another
+.jingle
+{
+    sta tmp
+    FOR i, 0, 3
+      lda tmp : clc : adc #i : jsr sfx
+    NEXT
+    rts
+}
+
+\ set_envelopes: define envelopes 1-4 (OSWORD 8)
+.set_envelopes
+{
+    ldx #0
+.e  ldy #0
+.c  lda envtab,x : sta sblk,y
+    inx : iny : cpy #14 : bne c
+    phx
+    lda #8 : ldx #LO(sblk) : ldy #HI(sblk) : jsr OSWORD
+    plx
+    cpx #4 * 14 : bne e
+    rts
+}
+
+\ n, T, PI1-3, PN1-3, AA, AD, AS, AR, ALA, ALD
+.envtab
+    EQUB 1, &81, 0, 0, 0, 0, 0, 0, 126, -8 AND 255, 0, -8 AND 255, 126, 0        \ blip
+    EQUB 2, &81, 2, 0, 0, 30, 0, 0, 126, -4 AND 255, 0, -8 AND 255, 126, 40      \ rising
+    EQUB 3, &81, -2 AND 255, 0, 0, 30, 0, 0, 126, -4 AND 255, 0, -8 AND 255, 126, 40 \ falling
+    EQUB 4, &84, 0, 0, 0, 0, 0, 0, 126, -2 AND 255, 0, -4 AND 255, 126, 60       \ rumble
+
+\ channel (&10 + n flushes), amplitude (-15..0, or envelope 1-4),
+\ pitch (53 = middle C, 4 a semitone; noise 4-6 = white noise), duration
+MACRO SND c, a, p, d
+    EQUW c, a AND &FFFF, p, d
+ENDMACRO
+.sfxtab
+    SND &11, 1, 149, 2          \ raise
+    SND &11, 1, 117, 2          \ lower
+    SND &11, -10, 9, 4          \ can't afford it: a low buzz
+    SND &12, 2, 117, 8          \ banana tree
+    SND &13, 1, 197, 1          \ one of ours settles
+    SND &10, 1, 5, 2            \ a fight
+    SND &13, 3, 160, 4          \ a building captured
+    SND &10, 4, 6, 30           \ quake
+    SND &11, 3, 180, 6          \ banana skins
+    SND &10, 1, 4, 8            \ termites
+    SND &10, 4, 5, 40           \ monsoon
+    SND &10, 4, 6, 25           \ volcano
+    SND &12, 2, 129, 10         \ harvest festival
+    SND &13, 3, 137, 16         \ eclipse
+    SND &11, 3, 89, 10          \ volcano, second voice
+    SND &12, 3, 125, 16         \ eclipse, second voice
+    SND &11, -12, 101, 4        \ victory
+    SND 1, -12, 117, 4
+    SND 1, -12, 129, 4
+    SND 1, -12, 149, 12
+    SND &11, -12, 117, 6        \ defeat
+    SND 1, -12, 105, 6
+    SND 1, -12, 97, 6
+    SND 1, -12, 81, 16
 
 \ ------------------------------------------------------------------
 \ Minimap: the whole island as a diamond in the top right corner, turned

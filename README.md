@@ -30,6 +30,7 @@ SHIFT+BREAK, or type `*RUN NOTUL`.
 | A | Raise the land at the cursor | 1 |
 | Z | Lower the land at the cursor | 1 |
 | B | <img src="docs/icons/tree.png" alt="tree" height="28"> **Banana Tree**: plant (or move) your tree at the cursor | 30 |
+| S | Sound off / on | |
 | SPACE | Start a new world after VICTORY or DEFEAT | |
 
 Every key press counts, even a quick tap while the screen is busy, and
