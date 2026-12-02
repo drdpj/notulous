@@ -1,6 +1,11 @@
 \ ******************************************************************
 \ NOTULOUS - a god game for the BBC Master 128
 \ Terrain, walkers, settlements, nana and a rival deity
+\ Copyright (C) 2026 drdpj
+\ This program is free software: you can redistribute it and/or modify
+\ it under the terms of the GNU General Public License as published by
+\ the Free Software Foundation, either version 3 of the License, or (at
+\ your option) any later version. See LICENSE.
 \ ******************************************************************
 
 CPU 1                       \ 65C02

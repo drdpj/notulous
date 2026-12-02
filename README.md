@@ -70,3 +70,12 @@ make                          # or: make BEEBASM=/path/to/beebasm
 
 Playable, but the balance is rough: Nana comes in too quickly once a
 few villages grow. Still to come: an overview minimap and tuning.
+
+## Licence
+
+Copyright (C) 2026 drdpj.
+
+Notulous is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your
+option) any later version. See [LICENSE](LICENSE) for the full text.

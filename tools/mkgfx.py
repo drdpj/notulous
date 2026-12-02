@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 drdpj
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, either version 3 of the License, or (at your option)
+# any later version. See LICENSE.
 """Generate Notulous graphics as raw MODE 2 bytes.
 
 Terrain tiles: 16 px (8 bytes) wide, 20 lines tall. Tile index = slope shape
