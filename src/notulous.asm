@@ -55,6 +55,10 @@ SKIN_T   = 16               \ effect lengths, in growth ticks (~1.3s)
 SEA_T    = 10
 ECL_T    = 20
 HVN      = 10               \ status values tracked for redraw
+KEY_DELAY = 25              \ key auto-repeat: first repeat after (cs)
+KEY_RATE = 5                \ then one repeat per this many cs
+NANA_DIV = 32               \ a side earns 1 nana per this many settled
+ERN      = 32               \ back-row sprites remembered per buffer
 
 \ ---- zero page -----------------------------------------------------
 ORG &00
@@ -144,7 +148,6 @@ ORG &00
 .foe        SKIP 1
 .pw         SKIP 1
 .costhi     SKIP 1
-.keyheld    SKIP 1
 .fl         SKIP 1
 .bar        SKIP 1
 .zp_end
@@ -163,12 +166,32 @@ ORG &0400
 .wdir       SKIP MAXW       \ heading when wandering
 .bx         SKIP MAXB
 .by         SKIP MAXB
+.pacc_lo    SKIP 2          \ population being totalled this round
+.pacc_hi    SKIP 2
+.nacc       SKIP 2          \ settled people towards the next nana
+.cmoved     SKIP 1          \ the cursor moved this loop
+.skipped    SKIP 1          \ the last loop skipped the simulation
+.wfull      SKIP 1          \ every walker slot taken this round
+.phase      SKIP 1          \ which sixteenth of the buildings to grow
+.recon      SKIP 1          \ remember sprites drawn now (back rows)
+.scol       SKIP 1          \ byte column of the sprite being drawn
+.ebuf       SKIP 1          \ buffer being drawn: 0 main, 1 shadow
+.ebase      SKIP 1          \ ebuf * ERN
+.ecnt       SKIP 1
+.eline      SKIP 1
+.elines     SKIP 1
+.ew8        SKIP 1
 ASSERT P% <= &0800
 
 ORG &0E00
 .vh         SKIP (VIEW+1) * (VIEW+1)    \ corner heights in view
 .vc         SKIP VIEW * VIEW            \ cell contents in view
 .vhead      SKIP VIEW * VIEW            \ first walker per view cell
+.er_n       SKIP 2                      \ per buffer: sprites to erase, &FF = all
+.er_col     SKIP ERN * 2
+.er_line    SKIP ERN * 2
+.er_w       SKIP ERN * 2
+.er_h       SKIP ERN * 2
 ASSERT P% <= MAP
 
 \ ==================================================================
@@ -177,8 +200,7 @@ ASSERT P% <= MAP
 ORG &8000
 GUARD &C000
 
-INKEY_UP = -58 : INKEY_DOWN = -42 : INKEY_LEFT = -26 : INKEY_RIGHT = -122
-INKEY_A = -66 : INKEY_Z = -98 : INKEY_SPACE = -99 : INKEY_B = -101
+INKEY_SPACE = -99
 
 MACRO KEYTEST k
     lda #&81 : ldx #LO(k) : ldy #&FF : jsr OSBYTE
@@ -197,6 +219,9 @@ ENDMACRO
 
     lda #229 : ldx #1 : ldy #0 : jsr OSBYTE     \ ESCAPE is just a key
     lda #4 : ldx #1 : ldy #0 : jsr OSBYTE       \ cursor keys give codes
+    lda #11 : ldx #KEY_DELAY : ldy #0 : jsr OSBYTE  \ auto-repeat delay
+    lda #12 : ldx #KEY_RATE : ldy #0 : jsr OSBYTE   \ and rate
+    lda #15 : ldx #1 : jsr OSBYTE                   \ empty the buffer
 
     \ 200-line display starting at SCREEN
     ldx #0
@@ -218,6 +243,9 @@ ENDMACRO
     stz gameover
     stz treeon : stz treeon+1
     stz sea : stz seat
+    stz pacc_lo : stz pacc_lo+1 : stz pacc_hi : stz pacc_hi+1
+    stz nacc : stz nacc+1 : stz wfull : stz skipped
+    lda #&FF : sta er_n : sta er_n+1
     stz skint : stz skint+1 : stz eclt : stz eclt+1
     ldx #1
 .zn lda #50 : sta nana_lo,x : stz nana_hi,x
@@ -233,7 +261,7 @@ ENDMACRO
 
     lda #28 : sta viewx : sta viewy
     lda #32 : sta curx : sta cury
-    lda #3 : sta vdirty
+    lda #2 : sta vdirty
     lda #&FF : sta oldcx
     jsr read_clock : sta lastclk
 }
@@ -241,6 +269,14 @@ ENDMACRO
 {
     jsr read_keys
     lda gameover : bne over
+    \ the cursor comes first: on a loop where it moved, draw it straight
+    \ away and let the simulation wait (but never two loops running)
+    lda cmoved : beq sim
+    lda skipped : bne sim
+    inc skipped
+    bra play
+.sim
+    stz skipped
     jsr sim_sched
     bra play
 .over
@@ -254,7 +290,6 @@ ENDMACRO
     lda disp : eor #1 : sta disp
 .same
     lda disp : ora acc_base : sta ACCCON \ show the newest frame; CPU on main RAM
-    lda #15 : ldx #1 : jsr OSBYTE   \ flush keyboard buffer
     jmp main_loop
 }
 
@@ -475,37 +510,46 @@ ENDMACRO
 \ read_keys: arrows move the cursor (map axes), A raises, Z lowers
 .read_keys
 {
-    KEYTEST INKEY_LEFT : bne nl
-    lda curx : beq nl : dec curx
-.nl KEYTEST INKEY_RIGHT : bne nr
-    lda curx : cmp #MAPW-1 : bcs nr : inc curx
-.nr KEYTEST INKEY_UP : bne nu
-    lda cury : beq nu : dec cury
-.nu KEYTEST INKEY_DOWN : bne nd
-    lda cury : cmp #MAPW-1 : bcs nd : inc cury
-.nd KEYTEST INKEY_A : bne na
-    ldy #0 : lda #RAISE_COST : jsr pay : bcs na
-    lda curx : sta px : lda cury : sta py : jsr raise_point
-    jsr check_buildings
-.na KEYTEST INKEY_Z : bne nz
-    ldy #0 : lda #RAISE_COST : jsr pay : bcs nz
-    lda curx : sta px : lda cury : sta py : jsr lower_point
-    jsr check_buildings
-.nz KEYTEST INKEY_B : bne nb
-    jsr plant_tree
-.nb lda gameover : bne nopow
-    ldx #6                          \ keys 1-7 cast powers, once per press
-.pk phx
-    lda pkeys,x : tax : lda #&81 : ldy #&FF : jsr OSBYTE
-    cpx #&FF : beq pdown
-    plx : dex : bpl pk
-    stz keyheld : bra nopow
-.pdown
-    pla
-    ldx keyheld : bne nopow
-    inc keyheld
+    \ every key comes through the MOS keyboard buffer: its interrupt
+    \ catches every press and auto-repeats at a fixed rate however busy
+    \ we are, so handle everything queued since the last loop
+    stz cmoved
+.kq lda #&81 : ldx #0 : ldy #0 : jsr OSBYTE   \ INKEY(0)
+    cpy #0 : beq got
+    jmp keysdone                                \ buffer empty
+.got
+    txa : sec : sbc #136 : cmp #4 : bcs notcur
+    tax : inc cmoved                            \ a cursor key
+    lda kdx,x : clc : adc curx : cmp #MAPW : bcs cy0 : sta curx
+.cy0 lda kdy,x : clc : adc cury : cmp #MAPW : bcs kq : sta cury
+    bra kq
+.notcur
+    lda gameover : bne kq                       \ only SPACE once it is over
+    txa : and #&DF                              \ either case
+    cmp #'A' : beq raise
+    cmp #'Z' : beq lower
+    cmp #'B' : beq tree
+    txa : sec : sbc #'1' : cmp #7 : bcs kq      \ keys 1-7 cast powers
     jsr player_cast
-.nopow
+    bra kq
+.tree
+    jsr plant_tree
+    bra kq
+.raise
+    lda curx : sta px : lda cury : sta py
+    jsr map_addr : lda (mptr) : cmp #MAXH : bcs kj    \ already the top
+    ldy #0 : lda #RAISE_COST : jsr pay : bcs kj
+    jsr raise_point
+    jsr check_buildings
+.kj jmp kq
+.lower
+    lda curx : sta px : lda cury : sta py
+    jsr map_addr : lda (mptr) : beq kj                \ already sea bed
+    ldy #0 : lda #RAISE_COST : jsr pay : bcs kj
+    jsr lower_point
+    jsr check_buildings
+    jmp kq
+.keysdone
     \ keep the cursor inside the view, scrolling the view if needed
     lda curx : sec : sbc viewx : bcs x1
     lda curx : sta viewx : bra x2
@@ -540,6 +584,9 @@ ENDMACRO
 
 \ pay: side Y spends A nana (pay16: A low, costhi high); carry set if
 \ it cannot
+.kdx EQUB &FF, 1, 0, 0                   \ codes 136-139: left right down up
+.kdy EQUB 0, 0, 1, &FF
+
 .pay
     stz costhi
 .pay16
@@ -570,7 +617,6 @@ ENDMACRO
 .pjump  EQUW p_quake, p_skins, p_termites, p_monsoon, p_volcano, p_harvest, p_eclipse
 .pcost_lo EQUB LO(50), LO(80), LO(150), LO(250), LO(400), LO(600), LO(1000)
 .pcost_hi EQUB HI(50), HI(80), HI(150), HI(250), HI(400), HI(600), HI(1000)
-.pkeys  EQUB LO(-49), LO(-50), LO(-18), LO(-19), LO(-20), LO(-53), LO(-37)
 
 \ player_cast: power A at the cursor
 .player_cast
@@ -699,13 +745,12 @@ ENDMACRO
     jsr read_clock
     sec : sbc lastclk
     cmp #SIM_CS : bcc done
-    cmp #SIM_CS * 4 : bcc catchup
-    lda clkbuf : sta lastclk          \ far behind: drop the backlog
-    jmp sim_step
-.catchup
+    cmp #SIM_CS * 2 : bcc keep
+    lda clkbuf : sta lastclk          \ behind: let the world slow down
+    jmp sim_step                      \ rather than the controls
+.keep
     lda lastclk : clc : adc #SIM_CS : sta lastclk
-    jsr sim_step
-    jmp sim_sched
+    jmp sim_step
 .done
     rts
 }
@@ -721,9 +766,11 @@ ENDMACRO
     ldx w
 .next
     dex : bpl wl
-    lda simt : and #15 : bne done
+    \ a sixteenth of the buildings grow each step
     lda #1 : sta grow
+    lda simt : and #15 : sta phase
     jsr building_pass
+    lda phase : bne done
     jsr tick_effects
     jsr ai_tick
 .done
@@ -984,7 +1031,10 @@ ENDMACRO
 {
     stz bi
     lda grow : beq bl
-    stz pop_lo : stz pop_lo+1 : stz pop_hi : stz pop_hi+1
+    lda phase : sta bi : bne bl
+    \ a new round
+    stz pacc_lo : stz pacc_lo+1 : stz pacc_hi : stz pacc_hi+1
+    stz wfull
 .bl
     ldy bi : cpy nb : bcc go : jmp bdone
 .go
@@ -1000,23 +1050,31 @@ ENDMACRO
     inc bpop : bra store
 .full
     lsr a : sta tmp2                \ half of them leave
-    jsr spawn_walker : bcs store
+    lda wfull : bne store           \ no room for walkers this round
+    jsr spawn_walker : bcc left
+    lda #1 : sta wfull : bra store
+.left
     lda bpop : sec : sbc tmp2 : sta bpop
 .store
     jsr map_addr
     lda bpop : ora #&80 : ldy own : ora ownbit,y : sta (cptr)
     ldx own
-    lda bpop : clc : adc pop_lo,x : sta pop_lo,x
-    bcc p1 : inc pop_hi,x
+    lda bpop : clc : adc pacc_lo,x : sta pacc_lo,x
+    bcc p1 : inc pacc_hi,x
 .p1 lda eclt,x : bne nextb          \ eclipsed: no nana
-    lda bpop : clc : adc #2 : lsr a : lsr a
-    clc : adc nana_lo,x : sta nana_lo,x \ +(pop+2)/4
-    bcc nextb : inc nana_hi,x
+    lda nacc,x : clc : adc bpop     \ 1 nana per NANA_DIV settled people
+    cmp #NANA_DIV : bcc nn
+    sbc #NANA_DIV
+    inc nana_lo,x : bne nn : inc nana_hi,x
+.nn sta nacc,x
 .nextb
-    inc bi : jmp bl
+    lda grow : beq n1
+    lda bi : clc : adc #16 : sta bi : jmp bl
+.n1 inc bi : jmp bl
 .destroy
     lda #0 : sta (cptr)
     lda tmp2 : beq s2                \ drowned: nobody escapes
+    lda wfull : bne s2
     lda bpop : bne s1 : lda #1
 .s1 jsr spawn_walker
 .s2 dec nb
@@ -1024,10 +1082,12 @@ ENDMACRO
     lda bx,x : sta bx,y : lda by,x : sta by,y
     jmp bl
 .bdone
-    lda grow : bne totals
-    rts
-.totals
-    \ walkers count towards their side's population
+    lda grow : beq done
+    lda phase : cmp #15 : bne done
+    \ end of a round: settled people plus walkers make the population
+    ldx #1
+.cp lda pacc_lo,x : sta pop_lo,x : lda pacc_hi,x : sta pop_hi,x
+    dex : bpl cp
     ldx #MAXW-1
 .wp lda wstate,x : beq wn
     ldy wown,x
@@ -1184,7 +1244,7 @@ ENDMACRO
     lda (mptr),y : cmp sea : bcs dry : lda sea
 .dry cmp vh,x : beq same
     sta vh,x
-    lda #3 : sta vdirty : sta changed   \ terrain under the view changed
+    lda #2 : sta vdirty : sta changed   \ terrain under the view changed
 .same
     inx : iny : cpy #VIEW+1 : bne col
     stx vi
@@ -1208,32 +1268,12 @@ ENDMACRO
     inc py
     dec cy : bne crow
 
-    \ buildings on the back two rows poke out above the terrain
-    ldx #15
-.bk lda vc,x : bmi back
-    dex : bpl bk
-    ldx #VIEW*VIEW - 8
-.bk2 lda vc,x : ora vc+1,x : bmi back
-    txa : sec : sbc #8 : tax : cmp #16 : bcs bk2
-    bra buckets
-.back
-    lda #3 : sta vdirty
-
     \ walkers in view, chained per view cell
 .buckets
     lda force : beq nf
     sta changed : stz force
-    lda #3 : sta vdirty
+    lda #2 : sta vdirty
 .nf
-    ldy #1                          \ banana trees on the back rows
-.tb lda treeon,y : beq tbn
-    lda treex,y : sec : sbc viewx : cmp #VIEW : bcs tbn : sta tmp
-    lda treey,y : sec : sbc viewy : cmp #VIEW : bcs tbn
-    cmp #2 : bcc tback
-    lda tmp : cmp #2 : bcs tbn
-.tback
-    lda #3 : sta vdirty
-.tbn dey : bpl tb
     ldx #VIEW*VIEW - 1 : lda #&FF
 .hc sta vhead,x : dex : bpl hc
     ldx #MAXW-1
@@ -1247,10 +1287,6 @@ ENDMACRO
     lda vhead,y : sta wnext,x
     txa : sta vhead,y
     lda #1 : sta changed
-    lda tmp : cmp #2 : bcc wback
-    lda tmp2 : cmp #2 : bcs wn
-.wback
-    lda #3 : sta vdirty
 .wn dex : bpl wb
 
     \ cursor moved?
@@ -1259,10 +1295,6 @@ ENDMACRO
 .moved
     lda #1 : sta changed
     lda curx : sta oldcx : lda cury : sta oldcy
-    lda curx : cmp viewx : beq edge
-    lda cury : cmp viewy : bne nomove
-.edge
-    lda #3 : sta vdirty
 .nomove
     \ status line changed?
     lda nana_lo : sta hv : lda nana_hi : sta hv+1
@@ -1293,13 +1325,71 @@ ENDMACRO
 .tomain
     lda acc_base : ora #1 : sta ACCCON              \ draw main, show shadow
 .go
-    lda vdirty : beq noclear
+    ldx #0 : lda disp : bne b0 : inx    \ ebuf: the buffer being drawn
+.b0 stx ebuf : lda ebtab,x : sta ebase
+    lda vdirty : beq erase
     dec vdirty
     jsr clear_view
+    ldx ebuf : stz er_n,x
+    bra noclear
+.erase
+    jsr erase_old                   \ just where sprites stuck out before
 .noclear
     jsr draw_terrain
     jsr draw_cursor
     jmp draw_hud
+}
+
+.ebtab EQUB 0, ERN
+
+\ erase_old: blank the back-row sprites last drawn into this buffer (or
+\ the whole view if there were too many to remember)
+.erase_old
+{
+    ldx ebuf : lda er_n,x : beq done
+    stz er_n,x
+    cmp #&FF : bne some
+    jmp clear_view
+.some
+    sta ecnt
+    ldx ebase
+.ent
+    lda er_line,x : sta eline
+    lda er_h,x : sta elines
+    lda er_w,x : asl a : asl a : asl a : sta ew8
+    ldy er_col,x
+    lda col8_lo,y : sta coff : lda col8_hi,y : sta coff+1
+.ln ldy eline : cpy #SCR_LINES : bcs nl
+    lda line_lo,y : clc : adc coff : sta scr
+    lda line_hi,y : adc coff+1 : sta scr+1
+    lda ew8 : sec : sbc #8 : tay
+.by lda #0 : sta (scr),y
+    tya : sec : sbc #8 : tay : bcs by
+.nl inc eline
+    dec elines : bne ln
+    inx
+    dec ecnt : bne ent
+.done
+    rts
+}
+
+\ record: if recon, remember the sprite about to be drawn (scol, line,
+\ sw, sh) so erase_old can blank it when this buffer is next drawn
+.record
+{
+    lda recon : beq done
+    ldx ebuf : lda er_n,x : cmp #ERN : bcs over
+    inc er_n,x
+    clc : adc ebase : tax
+    lda scol : sta er_col,x
+    lda line : sta er_line,x
+    lda sw : sta er_w,x
+    lda sh : sta er_h,x
+.done
+    rts
+.over
+    lda #&FF : sta er_n,x           \ too many: clear it all next time
+    rts
 }
 
 .draw_terrain
@@ -1357,6 +1447,11 @@ ENDMACRO
 \ has just been drawn with its lowest corner at height base
 .cell_objects
 {
+    stz recon                       \ only the back rows can stick out
+    lda cx : cmp #2 : bcc rb
+    lda cy : cmp #2 : bcs rf
+.rb inc recon
+.rf
     ldy #1                          \ banana skins lie on the ground
 .pl lda skint,y : beq pn
     lda cx : clc : adc viewx : sec : sbc skinx,y : clc : adc #2 : cmp #5 : bcs pn
@@ -1403,7 +1498,7 @@ ENDMACRO
     jsr map_addr : lda (mptr) : cmp sea : bcs wdry : lda sea
 .wdry asl a : asl a : sta tmp
     lda rx : sec : sbc ry : clc : adc #VIEW_X0 - 1
-    tax
+    tax : stx scol
     lda col8_lo,x : sta coff
     lda col8_hi,x : sta coff+1
     lda rx : clc : adc ry : asl a
@@ -1427,7 +1522,7 @@ ENDMACRO
     lda sh : sta tmp
     lda #4 : sta sw
     lda cx : sec : sbc cy : asl a : asl a : clc : adc #VIEW_X0 - 2
-    tax
+    tax : stx scol
     lda col8_lo,x : sta coff
     lda col8_hi,x : sta coff+1
     \ bottom two lines below the cell centre
@@ -1457,11 +1552,16 @@ ENDMACRO
 {
     lda curx : sec : sbc viewx : sta cx
     lda cury : sec : sbc viewy : sta cy
+    stz recon
+    lda cx : cmp #2 : bcc rb
+    lda cy : cmp #2 : bcs rf
+.rb inc recon
+.rf lda cy
     \ vh index = cy*9 + cx
     asl a : asl a : asl a : clc : adc cy : clc : adc cx : tax
     lda vh,x : asl a : asl a : sta tmp
     lda cx : sec : sbc cy : asl a : asl a : clc : adc #VIEW_X0 - 1
-    tax
+    tax : stx scol
     lda col8_lo,x : sta coff
     lda col8_hi,x : sta coff+1
     lda cx : clc : adc cy : asl a : asl a : asl a
@@ -1479,6 +1579,7 @@ ENDMACRO
 HUD = SCREEN + (HUD_LINE DIV 8) * 640
 .draw_hud
 {
+    stz recon
     ldx #HVN-1
 .cp lda hv,x : sta hud_last,x : dex : bpl cp
     lda #0 : tax
@@ -1659,6 +1760,7 @@ NEXT
 \ Lines outside the screen are skipped.
 .plot_sprite
 {
+    jsr record
     stz sidx
 .lp
     ldy line : cpy #SCR_LINES : bcs offscr
