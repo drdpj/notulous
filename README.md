@@ -11,6 +11,9 @@ your banana tree and on banana-themed divine powers.
 
 ## Playing
 
+**[▶ Play Notulous in your browser](https://bbc.xania.org/?model=Master&disc1=github:drdpj/notulous/disc/notulous.ssd&autoboot)**
+in [jsbeeb](https://github.com/mattgodbolt/jsbeeb), emulating a Master 128.
+
 `disc/notulous.ssd` is a ready-to-run disc image. It needs a Master 128
 (or an emulator set to one, such as [jsbeeb](https://bbc.xania.org/) or
 b2) with one bank of sideways RAM free (bank 4). Boot it with
